@@ -2,7 +2,7 @@
 
 | التركيبة | الوصف | الكود |
 |---|---|---|
-| `MirqabExplodedAd` | تفكيك المنتج داخل استوديو داكن، 22 ثانية (نموذج صامت قبل تسجيل الصوت) | `src/MirqabExplodedAd.tsx` |
+| `MirqabExplodedAd` | تفكيك المنتج وتجميعه على خلفية بنية عاتمة، 20 ثانية (نموذج صامت قبل تسجيل الصوت) | `src/MirqabExplodedAd.tsx` |
 | `MirqabAd` | الحوش قبل وبعد، 20 ثانية | `src/MirqabAd.tsx` و `src/scenes/` |
 
 ## MirqabExplodedAd
@@ -22,7 +22,9 @@ npx remotion render MirqabExplodedAd out/mirqab-exploded.mp4 --codec=h264 --crf=
 
 المؤثرات: ضعها في `public/audio/exploded/` وغيّر `HAS_SFX` إلى `true`.
 
-الصور الحقيقية: ضع مساراتها في `PART_IMAGES` بدل `null`.
+خامات الأجزاء: الصور في `public/images/parts/` ومساراتها في `PART_IMAGES`. الدرفتان وغطاء PVC من صورة المنتج، أما القماش فلونه تقديري.
+
+الخط: Noto Naskh Arabic بوزن 400 (رخصة SIL OFL 1.1).
 
 ---
 
