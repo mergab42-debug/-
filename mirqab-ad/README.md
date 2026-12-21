@@ -1,4 +1,32 @@
-# إعلان مرقاب — Remotion (9:16)
+# إعلانات مرقاب — Remotion (9:16)
+
+| التركيبة | الوصف | الكود |
+|---|---|---|
+| `MirqabExplodedAd` | تفكيك المنتج داخل استوديو داكن، 22 ثانية (نموذج صامت قبل تسجيل الصوت) | `src/MirqabExplodedAd.tsx` |
+| `MirqabAd` | الحوش قبل وبعد، 20 ثانية | `src/MirqabAd.tsx` و `src/scenes/` |
+
+## MirqabExplodedAd
+
+```bash
+npm install
+npx remotion preview
+npx remotion render MirqabExplodedAd out/mirqab-exploded.mp4 --codec=h264 --crf=17
+```
+
+بعد تسجيل الصوت:
+
+1. ضع التسجيل في `public/audio/voiceover-exploded.mp3`.
+2. في `src/MirqabExplodedAd.tsx` غيّر `HAS_VOICEOVER` إلى `true`.
+3. عدّل `startSec` و `endSec` في `CAPTIONS`. حركة الأجزاء تتبعها تلقائيًا.
+4. إذا تغيّر طول الإعلان عدّل `TOTAL_DURATION_IN_FRAMES`.
+
+المؤثرات: ضعها في `public/audio/exploded/` وغيّر `HAS_SFX` إلى `true`.
+
+الصور الحقيقية: ضع مساراتها في `PART_IMAGES` بدل `null`.
+
+---
+
+# MirqabAd
 
 إعلان موشن عمودي: 1080×1920، ‏30 فريم/ثانية، 600 فريم (20 ثانية).
 
