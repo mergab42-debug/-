@@ -1,6 +1,12 @@
 import { loadFont } from "@remotion/fonts";
 import { Audio } from "@remotion/media";
-import { createContext, useContext, useLayoutEffect, useRef } from "react";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import type { CSSProperties, ReactNode } from "react";
 import {
   AbsoluteFill,
@@ -287,20 +293,9 @@ const fabricMaterial = (seed: number): Material => ({
   edge: { backgroundColor: COLORS.fabricEdge },
 });
 
-const IRON: Material = {
-  main: {
-    backgroundColor: COLORS.iron,
-    boxShadow: "inset 0 0 0 1px rgba(206,222,242,0.34)",
-  },
-  edge: {
-    backgroundColor: COLORS.iron,
-    boxShadow: "inset 0 0 0 1px rgba(206,222,242,0.34)",
-  },
-};
-
 const SHELF: Material = {
   main: {
-    background: "linear-gradient(100deg, #7E4A3D, #9A6150 45%, #84503F)",
+    backgroundImage: "linear-gradient(100deg, #7E4A3D, #9A6150 45%, #84503F)",
   },
   edge: { backgroundColor: "#6B3A2E" },
 };
@@ -350,86 +345,89 @@ const project = (p: Vec, cam: Camera): { x: number; y: number } => {
 
 const LIGHT: Vec = [0.26, -0.62, 0.74];
 
+/** يرسم الوجه فقط إذا كانت الكاميرا تراه، وهذا ما يحافظ على سرعة المعاينة */
 const Face: React.FC<{
   w: number;
   h: number;
   transform: string;
+  center: Vec;
   normal: Vec;
   alpha: number;
   fill: CSSProperties;
   image?: string | null;
-  children?: ReactNode;
-}> = ({ w, h, transform, normal, alpha, fill, image, children }) => {
+  /** دالة تستقبل لون الإضاءة لرسم شكل مفرّغ مثل مواسير الحديد */
+  children?: ReactNode | ((shade: string) => ReactNode);
+}> = ({ w, h, transform, center, normal, alpha, fill, image, children }) => {
   const cam = useContext(CameraContext);
   const n = rotX(rotY(normal, cam.yaw), cam.pitch);
-  if (n[2] < -0.2) {
-    return null; // وجه خلفي لا تراه الكاميرا
+  const c = rotX(rotY(center, cam.yaw), cam.pitch);
+  const facing = -n[0] * c[0] - n[1] * c[1] + n[2] * (PERSPECTIVE - c[2]);
+  if (facing <= 0) {
+    return null;
   }
   const lum =
     0.36 +
     0.84 * Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]);
+  const shade =
+    lum < 1
+      ? `rgba(6,9,14,${((1 - lum) * 0.92).toFixed(3)})`
+      : `rgba(255,255,255,${((lum - 1) * 0.5).toFixed(3)})`;
+  const light = `linear-gradient(${shade}, ${shade})`;
   const ghost = 1 - alpha;
+  const box: CSSProperties = {
+    position: "absolute",
+    left: -w / 2,
+    top: -h / 2,
+    width: w,
+    height: h,
+    transform,
+  };
+  const cutout = typeof children === "function";
   return (
-    <div
-      style={{
-        position: "absolute",
-        left: -w / 2,
-        top: -h / 2,
-        width: w,
-        height: h,
-        transform,
-        backfaceVisibility: "hidden",
-      }}
-    >
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          overflow: "hidden",
-          opacity: alpha,
-          ...fill,
-        }}
-      >
-        {image ? (
-          <Img
-            src={staticFile(image)}
-            style={{ width: "100%", height: "100%", objectFit: "cover" }}
-          />
-        ) : null}
-        {children}
+    <>
+      {alpha > 0.01 ? (
         <div
           style={{
-            position: "absolute",
-            inset: 0,
-            backgroundColor:
-              lum < 1
-                ? `rgba(6,9,14,${(1 - lum) * 0.92})`
-                : `rgba(255,255,255,${(lum - 1) * 0.5})`,
+            ...box,
+            ...fill,
+            opacity: alpha,
+            backgroundImage: cutout
+              ? "none"
+              : [light, fill.backgroundImage].filter(Boolean).join(", "),
           }}
-        />
-      </div>
-      {ghost > 0.02 && w > 60 && h > 60 ? (
+        >
+          {image ? (
+            <Img
+              src={staticFile(image)}
+              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+            />
+          ) : null}
+          {cutout ? children(shade) : children}
+        </div>
+      ) : null}
+      {ghost > 0.02 && !cutout && w > 60 && h > 60 ? (
         <div
           style={{
-            position: "absolute",
-            inset: 0,
+            ...box,
             opacity: ghost * 0.5,
             border: `2px solid ${COLORS.accent}`,
           }}
         />
       ) : null}
-    </div>
+    </>
   );
 };
+
+type Side = "front" | "back" | "right" | "left" | "top" | "bottom";
+const SIDES: Side[] = ["front", "back", "right", "left", "top", "bottom"];
 
 const Box: React.FC<{
   pos: Vec;
   size: Vec;
   material: Material;
   alpha: number;
-  /** تحويل يسبق مكان الصندوق (مفصلة الدرفة) */
-  pre?: string;
-  preYaw?: number;
+  /** مفصلة الدرفة: نقطة الدوران وزاويتها */
+  hinge?: { at: Vec; yaw: number };
   image?: string | null;
   frontChildren?: ReactNode;
 }> = ({
@@ -437,71 +435,84 @@ const Box: React.FC<{
   size: [w, h, d],
   material,
   alpha,
-  pre = "",
-  preYaw = 0,
+  hinge,
   image,
   frontChildren,
 }) => {
-  const fill = (a: number, b: number) =>
-    a > 24 && b > 24 ? material.main : material.edge;
-  const common = { alpha };
-  const n = (v: Vec) => rotY(v, preYaw);
+  const pre = hinge
+    ? `translate3d(${hinge.at[0]}px,${hinge.at[1]}px,${hinge.at[2]}px) rotateY(${hinge.yaw}deg) `
+    : "";
+  const spec: Record<
+    Side,
+    { w: number; h: number; normal: Vec; offset: Vec; turn: string }
+  > = {
+    front: { w, h, normal: [0, 0, 1], offset: [0, 0, d / 2], turn: "" },
+    back: {
+      w,
+      h,
+      normal: [0, 0, -1],
+      offset: [0, 0, -d / 2],
+      turn: "rotateY(180deg)",
+    },
+    right: {
+      w: d,
+      h,
+      normal: [1, 0, 0],
+      offset: [w / 2, 0, 0],
+      turn: "rotateY(90deg)",
+    },
+    left: {
+      w: d,
+      h,
+      normal: [-1, 0, 0],
+      offset: [-w / 2, 0, 0],
+      turn: "rotateY(-90deg)",
+    },
+    top: {
+      w,
+      h: d,
+      normal: [0, -1, 0],
+      offset: [0, -h / 2, 0],
+      turn: "rotateX(90deg)",
+    },
+    bottom: {
+      w,
+      h: d,
+      normal: [0, 1, 0],
+      offset: [0, h / 2, 0],
+      turn: "rotateX(-90deg)",
+    },
+  };
   return (
     <>
-      <Face
-        {...common}
-        w={w}
-        h={h}
-        normal={n([0, 0, 1])}
-        fill={fill(w, h)}
-        image={w > 24 && h > 24 ? image : null}
-        transform={`${pre} translate3d(${x}px,${y}px,${z + d / 2}px)`}
-      >
-        {frontChildren}
-      </Face>
-      <Face
-        {...common}
-        w={w}
-        h={h}
-        normal={n([0, 0, -1])}
-        fill={fill(w, h)}
-        transform={`${pre} translate3d(${x}px,${y}px,${z - d / 2}px) rotateY(180deg)`}
-      />
-      <Face
-        {...common}
-        w={d}
-        h={h}
-        normal={n([1, 0, 0])}
-        fill={fill(d, h)}
-        image={d > 24 && h > 24 ? image : null}
-        transform={`${pre} translate3d(${x + w / 2}px,${y}px,${z}px) rotateY(90deg)`}
-      />
-      <Face
-        {...common}
-        w={d}
-        h={h}
-        normal={n([-1, 0, 0])}
-        fill={fill(d, h)}
-        image={d > 24 && h > 24 ? image : null}
-        transform={`${pre} translate3d(${x - w / 2}px,${y}px,${z}px) rotateY(-90deg)`}
-      />
-      <Face
-        {...common}
-        w={w}
-        h={d}
-        normal={[0, -1, 0]}
-        fill={fill(w, d)}
-        image={w > 24 && d > 24 ? image : null}
-        transform={`${pre} translate3d(${x}px,${y - h / 2}px,${z}px) rotateX(90deg)`}
-      />
-      <Face
-        {...common}
-        w={w}
-        h={d}
-        normal={[0, 1, 0]}
-        fill={fill(w, d)}
-        transform={`${pre} translate3d(${x}px,${y + h / 2}px,${z}px) rotateX(-90deg)`}
-      />
+      {SIDES.map((side) => {
+        const f = spec[side];
+        const local: Vec = [x + f.offset[0], y + f.offset[1], z + f.offset[2]];
+        const turned = hinge ? rotY(local, hinge.yaw) : local;
+        const center: Vec = hinge
+          ? [
+              turned[0] + hinge.at[0],
+              turned[1] + hinge.at[1],
+              turned[2] + hinge.at[2],
+            ]
+          : local;
+        const large = f.w > 24 && f.h > 24;
+        return (
+          <Face
+            key={side}
+            w={f.w}
+            h={f.h}
+            alpha={alpha}
+            center={center}
+            normal={hinge ? rotY(f.normal, hinge.yaw) : f.normal}
+            fill={large ? material.main : material.edge}
+            image={large ? image : null}
+            transform={`${pre}translate3d(${local[0]}px,${local[1]}px,${local[2]}px) ${f.turn}`}
+          >
+            {side === "front" ? frontChildren : null}
+          </Face>
+        );
+      })}
     </>
   );
 };
@@ -522,7 +533,7 @@ type Part = {
   size: Vec;
   /** إزاحة الجزء وهو مفكك */
   explode: Vec;
-  /** تأخير التجميع بالفريم: حديد، أرفف، قماش، PVC */
+  /** تأخير التجميع بالفريم: أرفف، قماش، PVC */
   order: number;
   material: Material;
   image?: string | null;
@@ -533,42 +544,7 @@ const py = H / 2 - T / 2;
 const pz = D / 2 - T / 2;
 const RAILS = [-py, -H / 6, H / 6, py];
 
-const frameSide = (side: "front" | "back"): Part[] => {
-  const s = side === "front" ? 1 : -1;
-  const explode: Vec = [0, 0, s * 78];
-  const base = { layer: "iron" as const, explode, order: 0, material: IRON };
-  const uprights = side === "back" ? [-W / 6, W / 6] : [];
-  return [
-    ...[-px, px, ...uprights].map((x, i) => ({
-      ...base,
-      key: `${side}-post-${i}`,
-      pos: [x, 0, s * pz] as Vec,
-      size: [T, H, T] as Vec,
-    })),
-    ...RAILS.map((y, i) => ({
-      ...base,
-      key: `${side}-beam-${i}`,
-      pos: [0, y, s * pz] as Vec,
-      size: [W - T * 2, T, T] as Vec,
-    })),
-  ];
-};
-
 const PARTS: Part[] = [
-  ...frameSide("back"),
-  ...frameSide("front"),
-  // عوارض العمق
-  ...RAILS.flatMap((y, i) =>
-    [-1, 1].map((s) => ({
-      key: `rail-${s}-${i}`,
-      layer: "iron" as const,
-      pos: [s * px, y, 0] as Vec,
-      size: [T, T, D - T * 2] as Vec,
-      explode: [s * 46, 0, 0] as Vec,
-      order: 5,
-      material: IRON,
-    })),
-  ),
   // الأرفف الثلاثة
   ...[-H / 6, H / 6, py].map((y, i) => ({
     key: `shelf-${i}`,
@@ -688,10 +664,10 @@ const layerAlpha = (frame: number, layer: Layer) => {
       },
     );
     if (active !== layer) {
-      alpha -= on * 0.93;
+      alpha -= on;
     }
   }
-  return Math.max(layer === "iron" ? 0.2 : 0.07, Math.min(1, alpha));
+  return Math.max(layer === "iron" ? 0.2 : 0, Math.min(1, alpha));
 };
 
 const Stitch: React.FC = () => (
@@ -740,6 +716,163 @@ const DoorFace: React.FC<{ side: "left" | "right" }> = ({ side }) => {
   );
 };
 
+/** مواسير حديد على لوح واحد مفرّغ */
+const Tubes: React.FC<{
+  w: number;
+  h: number;
+  shade: string;
+  bars: { x: number; y: number; w: number; h: number }[];
+}> = ({ w, h, shade, bars }) => (
+  <svg width={w} height={h} style={{ position: "absolute", inset: 0 }}>
+    {bars.map((b, i) => (
+      <g key={i}>
+        <rect
+          x={b.x + 0.75}
+          y={b.y + 0.75}
+          width={b.w - 1.5}
+          height={b.h - 1.5}
+          fill={COLORS.iron}
+          stroke="#B9C7DA"
+          strokeOpacity={0.5}
+          strokeWidth={1.5}
+        />
+        <rect x={b.x} y={b.y} width={b.w} height={b.h} fill={shade} />
+      </g>
+    ))}
+  </svg>
+);
+
+/** هيكل الحديد: إطار أمامي وإطار خلفي وعوارض تربط بينهما */
+const IronFrame: React.FC<{ alpha: number }> = ({ alpha }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const eFrame = explodeAmount(frame, fps, 0);
+  const eRail = explodeAmount(frame, fps, 5);
+  // السماكات الجانبية تختفي تدريجيًا وقت شرح طبقة أخرى
+  const depth = alpha * interpolate(alpha, [0.2, 0.6], [0, 1], CLAMP);
+  const top = RAILS.map((y) => y + H / 2 - T / 2);
+
+  return (
+    <>
+      {([-1, 1] as const).map((s) => {
+        const z = s * (pz + 78 * eFrame);
+        const posts = s < 0 ? [-px, -W / 6, W / 6, px] : [-px, px];
+        const plate = z + T / 2;
+        return (
+          <Fragment key={s}>
+            <Face
+              w={W}
+              h={H}
+              center={[0, 0, plate]}
+              normal={[0, 0, 1]}
+              alpha={alpha}
+              fill={{}}
+              transform={`translate3d(0px,0px,${plate}px)`}
+            >
+              {(shade) => (
+                <Tubes
+                  w={W}
+                  h={H}
+                  shade={shade}
+                  bars={[
+                    ...top.map((y) => ({ x: T, y, w: W - T * 2, h: T })),
+                    ...posts.map((x) => ({
+                      x: x + W / 2 - T / 2,
+                      y: 0,
+                      w: T,
+                      h: H,
+                    })),
+                  ]}
+                />
+              )}
+            </Face>
+            {posts.map((x) => (
+              <Face
+                key={`post-${x}`}
+                w={T}
+                h={H}
+                center={[x + T / 2, 0, z]}
+                normal={[1, 0, 0]}
+                alpha={depth}
+                fill={{ backgroundColor: COLORS.iron }}
+                transform={`translate3d(${x + T / 2}px,0px,${z}px) rotateY(90deg)`}
+              />
+            ))}
+            {RAILS.map((y) => (
+              <Face
+                key={`beam-${y}`}
+                w={W - T * 2}
+                h={T}
+                center={[0, y - T / 2, z]}
+                normal={[0, -1, 0]}
+                alpha={depth}
+                fill={{ backgroundColor: COLORS.iron }}
+                transform={`translate3d(0px,${y - T / 2}px,${z}px) rotateX(90deg)`}
+              />
+            ))}
+          </Fragment>
+        );
+      })}
+      {([-1, 1] as const).map((s) => {
+        const x = s * (px + 46 * eRail);
+        const length = D - T * 2;
+        return (
+          <Fragment key={s}>
+            <Face
+              w={length}
+              h={H}
+              center={[x + T / 2, 0, 0]}
+              normal={[1, 0, 0]}
+              alpha={alpha}
+              fill={{}}
+              transform={`translate3d(${x + T / 2}px,0px,0px) rotateY(90deg)`}
+            >
+              {(shade) => (
+                <Tubes
+                  w={length}
+                  h={H}
+                  shade={shade}
+                  bars={top.map((y) => ({ x: 0, y, w: length, h: T }))}
+                />
+              )}
+            </Face>
+            <Face
+              w={T}
+              h={H}
+              center={[x, 0, length / 2]}
+              normal={[0, 0, 1]}
+              alpha={depth}
+              fill={{}}
+              transform={`translate3d(${x}px,0px,${length / 2}px)`}
+            >
+              {(shade) => (
+                <Tubes
+                  w={T}
+                  h={H}
+                  shade={shade}
+                  bars={top.map((y) => ({ x: 0, y, w: T, h: T }))}
+                />
+              )}
+            </Face>
+            {RAILS.map((y) => (
+              <Face
+                key={y}
+                w={T}
+                h={length}
+                center={[x, y - T / 2, 0]}
+                normal={[0, -1, 0]}
+                alpha={depth}
+                fill={{ backgroundColor: COLORS.iron }}
+                transform={`translate3d(${x}px,${y - T / 2}px,0px) rotateX(90deg)`}
+              />
+            ))}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+};
+
 const Cabinet: React.FC = () => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -764,9 +897,16 @@ const Cabinet: React.FC = () => {
   });
   const swing = arrive * (1 - shut);
 
+  // والدولاب مغلق تمامًا لا يظهر ما بداخله، فلا داعي لرسمه
+  const sealed = swing < 0.001 && explodeAmount(frame, fps, 31) < 0.004;
+
   return (
     <>
+      {sealed ? null : <IronFrame alpha={alpha.iron} />}
       {PARTS.map((part) => {
+        if (sealed && part.layer !== "pvc") {
+          return null;
+        }
         const e = explodeAmount(frame, fps, part.order);
         return (
           <Box
@@ -801,16 +941,19 @@ const Cabinet: React.FC = () => {
             key={i}
             w={44}
             h={58}
+            center={[x, H / 2 + 29, z]}
             normal={[0, 0, 1]}
             alpha={alpha.iron}
             fill={{}}
             transform={`translate3d(${x}px,${H / 2 + 29 + e * 62}px,${z + Math.sign(z) * 78 * e}px)`}
           >
-            <svg width={44} height={58} viewBox="0 0 44 58">
-              <path d="M8 0 H36 V10 L30 34 H14 L8 10 Z" fill="#C5CDD8" />
-              <circle cx="22" cy="38" r="19" fill="#E8642A" />
-              <circle cx="22" cy="38" r="8" fill="#2A3038" />
-            </svg>
+            {() => (
+              <svg width={44} height={58} viewBox="0 0 44 58">
+                <path d="M8 0 H36 V10 L30 34 H14 L8 10 Z" fill="#C5CDD8" />
+                <circle cx="22" cy="38" r="19" fill="#E8642A" />
+                <circle cx="22" cy="38" r="8" fill="#2A3038" />
+              </svg>
+            )}
           </Face>
         );
       })}
@@ -819,15 +962,20 @@ const Cabinet: React.FC = () => {
       {(["left", "right"] as const).map((side) => {
         const s = side === "left" ? -1 : 1;
         const angle = s * (68 * swing + 10 * doors);
-        const hinge = `translate3d(${s * (W / 2 + 8 + 262 * doors)}px,${26 * doors}px,${D / 2 + 10 + 150 * doors}px) rotateY(${angle}deg)`;
-        const width = W / 2 + 7;
+        const width = W / 2 + 10;
         return (
           <Box
             key={side}
-            pre={hinge}
-            preYaw={angle}
+            hinge={{
+              at: [
+                s * (width + 262 * doors),
+                26 * doors,
+                D / 2 + 10 + 150 * doors,
+              ],
+              yaw: angle,
+            }}
             pos={[(-s * width) / 2, 0, 0]}
-            size={[width, H + 4, 10]}
+            size={[width, H + 14, 10]}
             material={pvcMaterial(side === "left" ? 21 : 26)}
             image={
               side === "left" ? PART_IMAGES.doorLeft : PART_IMAGES.doorRight
@@ -1277,8 +1425,7 @@ const GlassCard: React.FC = () => {
         borderRadius: 40,
         border: "1.5px solid rgba(196,214,246,0.34)",
         background:
-          "linear-gradient(160deg, rgba(150,178,224,0.24), rgba(60,78,106,0.20) 45%, rgba(26,34,46,0.42))",
-        backdropFilter: "blur(22px)",
+          "linear-gradient(160deg, rgba(92,112,146,0.80), rgba(44,57,77,0.86) 42%, rgba(25,33,45,0.90))",
         boxShadow: "0 40px 90px rgba(0,0,0,0.42)",
         fontFamily: FONT,
         opacity: p * (1 - out),
